@@ -4,7 +4,7 @@ import { compute, getMolecules, setup } from "@acc/api/compute/compute";
 import { AdvancedSettings, ComputationConfig } from "@acc/api/compute/types";
 import { downloadCalculation } from "@acc/api/files/files";
 import MolstarPartialCharges from "@acc/lib/viewer/viewer";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 type SetupMutationData = {
   fileHashes: string[];
@@ -25,6 +25,8 @@ type LoadMmcifMutationData = {
 };
 
 export const useComputationMutations = () => {
+  const queryClient = useQueryClient();
+
   const deleteMutation = useMutation({
     mutationFn: deleteCalculation,
   });
@@ -50,6 +52,9 @@ export const useComputationMutations = () => {
       configs,
     }: ComputationMutationData) =>
       await compute(fileHashes, configs, computationId ?? undefined, settings),
+    // A calculation changes the methods its computation is listed with.
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["calculations", "list"] }),
   });
 
   const loadMmcifMutation = useMutation({

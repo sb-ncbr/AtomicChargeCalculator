@@ -24,10 +24,16 @@ export const useCalculationsQuery = (filters: CalculationsFilters) => {
   });
 };
 
-export const useSuitableMethodsQuery = (computationId: string) => {
+export const useSuitableMethodsQuery = (
+  computationId: string,
+  // Ask again even when the answer is cached: it lists what the computation calculated
+  // last, which another tab may have changed.
+  fresh = false
+) => {
   return useQuery({
     queryKey: ["suitable-methods", computationId],
     queryFn: async () => await getSuitableMethods(computationId),
+    ...(fresh ? { refetchOnMount: "always" as const } : {}),
   });
 };
 

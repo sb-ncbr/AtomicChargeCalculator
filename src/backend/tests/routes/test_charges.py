@@ -351,7 +351,8 @@ async def test_a_computation_before_chargefw_3_is_not_calculated_again():
     request.state.user = None
     storage = Mock()
     storage.get_calculation_set.return_value = SimpleNamespace(
-        advanced_settings=SimpleNamespace(selection="without-hetatm", permissive_types=True)
+        user_id=None,
+        advanced_settings=SimpleNamespace(selection="without-hetatm", permissive_types=True),
     )
     service, io = failing_services()
 
@@ -391,7 +392,8 @@ async def test_files_of_a_rejected_request_do_not_become_inputs(rejection):
     request.state.user = None
     storage = Mock()
     storage.get_calculation_set.return_value = SimpleNamespace(
-        advanced_settings=SimpleNamespace(selection="all", permissive_types=True)
+        user_id=None,
+        advanced_settings=SimpleNamespace(selection="all", permissive_types=True),
     )
     service = Mock()
     service.get_computation_suitable_methods = AsyncMock(
@@ -455,3 +457,117 @@ async def test_calculations_of_a_guest_belong_to_the_address_nginx_saw():
 
     assert service.calculate_charges.call_args.args[-1] == "192.0.2.7"
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_id, owner_id, allowed",
+    [
+        ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", False),
+        (None, "22222222-2222-2222-2222-222222222222", False),
+        ("11111111-1111-1111-1111-111111111111", None, False),
+        ("22222222-2222-2222-2222-222222222222", "22222222-2222-2222-2222-222222222222", True),
+        (None, None, True),
+    ],
+    ids=["other-user", "guest-on-user", "user-on-guest", "owner", "guest-on-guest"],
+)
+async def test_a_stored_computation_is_calculated_again_by_its_owner_only(user_id, owner_id, allowed):
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from api.v1.exceptions import BadRequestError, NotFoundError
+    from api.v1.routes.charges import calculate_charges
+    from api.v1.schemas.charges import CalculateChargesRequest
+
+    request = Mock()
+    request.state.user = None if user_id is None else Mock(id=user_id)
+    storage = Mock()
+    storage.get_calculation_set.return_value = SimpleNamespace(
+        user_id=None if owner_id is None else uuid.UUID(owner_id),
+        advanced_settings=SimpleNamespace(selection="all", permissive_types=True),
+    )
+    service = Mock()
+    service.config_error.return_value = None
+    io = Mock()
+    io.get_quota.return_value = (0, 1, 1)
+    # Stops at the first step after the check; the rest is not under test.
+    io.ensure_file_hashes_exist.side_effect = BadRequestError(status_code=400, detail="past the check")
+
+    with pytest.raises(BadRequestError if allowed else NotFoundError) as error:
+        await calculate_charges(
+            request,
+            CalculateChargesRequest(configs=[], file_hashes=["hash1"], computation_id="comp"),
+            Mock(),
+            response_format="none",
+            charge_service=service,
+            storage_service=storage,
+            mmcif_service=Mock(),
+            io_service=io,
+        )
+
+    assert error.value.detail == ("past the check" if allowed else "Computation not found.")
+    io.prepare_inputs.assert_not_called()
+
+
+def repeated_calculation(io):
+    """Calculates the stored guest computation "comp" again with a mocked calculation."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from api.v1.routes.charges import calculate_charges
+    from api.v1.schemas.charges import CalculateChargesRequest
+
+    request = Mock()
+    request.state.user = None
+    request.headers = {}
+    storage = Mock()
+    storage.get_calculation_set.return_value = SimpleNamespace(
+        user_id=None, advanced_settings=SimpleNamespace(selection="all", permissive_types=True)
+    )
+    service = Mock()
+    service.config_error.return_value = None
+    service.get_available_methods.return_value = []
+    service.calculate_charges = AsyncMock(
+        return_value=[CalculationResultDto(config=EEM, calculations=[calculation("hash1", EEM)])]
+    )
+    io.get_input_hashes.return_value = ["hash1"]
+    io.get_file_size.return_value = 1
+    io.max_file_size = 100
+    io.store_configs = AsyncMock()
+
+    return calculate_charges(
+        request,
+        CalculateChargesRequest(
+            configs=[{"method": "eem", "parameters": "EEM_example"}],
+            file_hashes=[],
+            computation_id="comp",
+        ),
+        Mock(),
+        response_format="charges",
+        charge_service=service,
+        storage_service=storage,
+        mmcif_service=Mock(),
+        io_service=io,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_computation_whose_input_is_gone_keeps_its_results():
+    from unittest.mock import Mock
+
+    from api.v1.exceptions import BadRequestError
+
+    io = Mock()
+    # The request names no files; the stored input of the computation is checked next.
+    io.ensure_file_hashes_exist.side_effect = [
+        None,
+        BadRequestError(status_code=404, detail="File 'hash1' not found."),
+    ]
+
+    with pytest.raises(BadRequestError) as error:
+        await repeated_calculation(io)
+
+    assert error.value.detail == "File 'hash1' not found."
+    assert io.ensure_file_hashes_exist.call_args.args == (["hash1"], None)
+    io.change_computation_state.assert_not_called()

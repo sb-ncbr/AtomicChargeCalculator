@@ -16,7 +16,7 @@ import { Separator } from "@acc/components/ui/separator";
 import { useComputationMutations } from "@acc/lib/hooks/mutations/use-calculations";
 import { useSuitableMethodsQuery } from "@acc/lib/hooks/queries/use-calculations";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -35,17 +35,20 @@ export type SetupFormType = z.infer<typeof setupSchema>;
 
 export type SetupProps = {
   computationId: string;
+  // Start with the methods the computation calculated last, to add more to them.
+  addToCalculated?: boolean;
 };
 
-export const Setup = ({ computationId }: SetupProps) => {
+export const Setup = ({ computationId, addToCalculated }: SetupProps) => {
   const navigate = useNavigate();
 
   const {
     data: suitableMethods,
     isPending,
+    isFetching,
     isError,
     error,
-  } = useSuitableMethodsQuery(computationId);
+  } = useSuitableMethodsQuery(computationId, addToCalculated);
   const { computeMutation } = useComputationMutations();
 
   const [currentMethod, setCurrentMethod] = useState<MethodType | undefined>(
@@ -133,6 +136,40 @@ export const Setup = ({ computationId }: SetupProps) => {
     setCurrentMethod(() => defaultMethod);
   }, [suitableMethods]);
 
+  const calculatedListed = useRef(false);
+  useEffect(() => {
+    // Not from a cached answer: it may list an earlier calculation.
+    if (
+      !addToCalculated ||
+      !suitableMethods ||
+      isFetching ||
+      calculatedListed.current
+    ) {
+      return;
+    }
+    calculatedListed.current = true;
+
+    const listed = suitableMethods.calculated.flatMap((calculated) => {
+      const method = suitableMethods.methods.find(
+        (m) => m.internalName === calculated.method
+      );
+      const parameters = suitableMethods.parameters[calculated.method]?.find(
+        (p) => p.internalName === calculated.parameters
+      );
+      // One that is not offered for all files, or not any more, is left out.
+      if (!method || (calculated.parameters && !parameters)) {
+        return [];
+      }
+      return [{ method, parameters }];
+    });
+    form.setValue("computations", listed);
+    if (listed.length < suitableMethods.calculated.length) {
+      toast.warning(
+        "Some calculations of the current results are not listed, because they are not available for all files. The new results will not have them."
+      );
+    }
+  }, [suitableMethods, isFetching]);
+
   useEffect(() => {
     if (isError) {
       void navigate("/");
@@ -157,6 +194,12 @@ export const Setup = ({ computationId }: SetupProps) => {
             combinations for given input structures. See the complete list of
             parameters.
           </p>
+          {addToCalculated && (
+            <p className="text-sm text-foreground/50">
+              The calculations of the current results are listed below. Add
+              others to get them all in the new results.
+            </p>
+          )}
 
           {isMissingHydrogens(suitableMethods?.warnings) && (
             <MissingHydrogensWarning />
@@ -202,7 +245,17 @@ export const Setup = ({ computationId }: SetupProps) => {
                 >
                   Compute
                 </Button>
-                <Button variant={"secondary"} onClick={() => navigate("/")}>
+                <Button
+                  type="button"
+                  variant={"secondary"}
+                  onClick={() =>
+                    navigate(
+                      addToCalculated
+                        ? `/results?comp_id=${computationId}`
+                        : "/"
+                    )
+                  }
+                >
                   Back
                 </Button>
               </div>

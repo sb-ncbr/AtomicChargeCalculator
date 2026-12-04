@@ -25,6 +25,8 @@ export type SuitableMethods = {
   parameters: Record<Method["internalName"], Parameters[]>;
   // Everything ChargeFW warns about in the files as they will be calculated.
   warnings: FileWarning[];
+  // Methods and parameter sets of the computation's last calculation.
+  calculated: { method: string; parameters: string | null }[];
 };
 
 export type MostSuitableMethod = {

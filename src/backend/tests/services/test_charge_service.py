@@ -215,6 +215,30 @@ class TestChargeService:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "user_id, owner_id, listed",
+        [("user123", "user123", True), (None, None, True), ("user123", "other", False), (None, "other", False)],
+        ids=["owner", "guest-on-guest", "other-user", "guest-on-user"],
+    )
+    async def test_computation_suitable_methods_list_the_last_calculation_for_its_owner(
+        self, service, calculation_storage_mock, user_id, owner_id, listed
+    ):
+        """The methods already calculated come with the suggestions, so that more can be added."""
+
+        calculation_storage_mock.get_calculation_set.return_value = Mock(
+            user_id=owner_id,
+            advanced_settings=AdvancedSettingsDto(),
+            configs=[Mock(method="eem", parameters="EEM_example"), Mock(method="eqeq", parameters=None)],
+        )
+        service._find_suitable_methods = AsyncMock(return_value=SuitableMethods(methods=[], parameters={}))
+
+        result = await service.get_computation_suitable_methods("comp123", user_id, None, ["hash1"])
+
+        assert [(c.method, c.parameters) for c in result.calculated] == (
+            [("eem", "EEM_example"), ("eqeq", None)] if listed else []
+        )
+
+    @pytest.mark.asyncio
     async def test_computation_suitable_methods_assess_requested_files_as_calculated(
         self, service, calculation_storage_mock
     ):

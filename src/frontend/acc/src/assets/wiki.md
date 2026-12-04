@@ -57,6 +57,8 @@ All the methods and parameters have direct links to the original publications. T
 
 The final page features the visualisation of the charges and the possibility to download the calculated charges. At the top, it states which method and parameters were used (useful when the automatic selection was used).
 
+The **Add Charges** button opens the computation settings with the calculations of the current results listed. Add other methods or parameters there and press **Compute**: everything listed is calculated again, and the new results replace the current ones, also in the download.
+
 To switch between multiple structures or charges, the user can use the select box.
 
 Each method and parameter set is calculated on its own. When a calculation fails for a file, the page lists the charges that are not available with the reason, and shows the others; when all of them fail, the computation fails with the reasons. Charges beyond ±10 e cannot be shown; such a calculation is listed as not available, too.

@@ -404,6 +404,13 @@ async def calculate_charges(
     computation_id = data.computation_id or str(uuid.uuid4())
     calculation_set = storage_service.get_calculation_set(computation_id)
 
+    if calculation_set is not None and (
+        None if calculation_set.user_id is None else str(calculation_set.user_id)
+    ) != user_id:
+        # A stored computation is calculated again by its owner only, as calculating it
+        # replaces what it stores; a guest computation is any guest's.
+        raise NotFoundError(detail="Computation not found.")
+
     if not data.file_hashes and calculation_set is None:
         # if no file hashes were provided and computation has not been set up
         raise BadRequestError(
@@ -442,6 +449,9 @@ async def calculate_charges(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No file hashes provided.",
             )
+
+        # The inputs of a stored computation too: an upload may have been removed since.
+        io_service.ensure_file_hashes_exist(file_hashes, user_id)
 
         # Duplicates are calculated once. The order of the request decides which file keeps
         # a molecule name that another file has too; a set's order differs between processes.

@@ -141,7 +141,15 @@ class ChargeService:
             if file_hashes is None:
                 file_hashes = self.io.get_input_hashes(computation_id, user_id)
 
-            return await self._find_suitable_methods(file_hashes, settings, user_id)
+            suitable = await self._find_suitable_methods(file_hashes, settings, user_id)
+            if calculation_set is not None and user_id == (
+                None if calculation_set.user_id is None else str(calculation_set.user_id)
+            ):
+                suitable.calculated = [
+                    CalculationConfigDto(method=config.method, parameters=config.parameters)
+                    for config in calculation_set.configs
+                ]
+            return suitable
         except Exception as e:
             self.logger.error(
                 f"Error getting suitable methods for computation '{computation_id}': {e}"

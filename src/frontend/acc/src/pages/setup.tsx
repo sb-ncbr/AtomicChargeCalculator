@@ -14,5 +14,11 @@ export const SetupPage = () => {
     return null;
   }
 
-  return <Setup computationId={computationId} />;
+  return (
+    <Setup
+      key={`${computationId}-${searchParams.get("add")}`}
+      computationId={computationId}
+      addToCalculated={searchParams.get("add") === "true"}
+    />
+  );
 };

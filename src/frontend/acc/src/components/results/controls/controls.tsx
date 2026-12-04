@@ -10,6 +10,7 @@ import {
 import { downloadBlob } from "@acc/lib/utils";
 import MolstarPartialCharges from "@acc/lib/viewer/viewer";
 import { HTMLAttributes, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { Separator } from "../../ui/separator";
@@ -30,6 +31,7 @@ export const Controls = ({
   molecules,
 }: ControlsProps) => {
   const context = useControlsContext(molstar);
+  const navigate = useNavigate();
 
   const [mmcifLoaded, setMmcifLoaded] = useState<boolean>(false);
 
@@ -113,15 +115,31 @@ export const Controls = ({
             </span>
           </div>
         </div>
-        <Button
-          variant={"secondary"}
-          onClick={downloadCharges}
-          className="mt-2 sm:mt-0 relative"
-          disabled={downloadMutation.isPending}
-        >
-          <Busy isBusy={downloadMutation.isPending} className="text-black" />
-          Download
-        </Button>
+        <div className="mt-2 sm:mt-0 flex gap-2">
+          {!computationId.startsWith("examples/") && (
+            <Button
+              variant={"secondary"}
+              title="Calculate charges with more methods"
+              onClick={() =>
+                navigate({
+                  pathname: "/setup",
+                  search: `?comp_id=${computationId}&add=true`,
+                })
+              }
+            >
+              Add Charges
+            </Button>
+          )}
+          <Button
+            variant={"secondary"}
+            onClick={downloadCharges}
+            className="relative"
+            disabled={downloadMutation.isPending}
+          >
+            <Busy isBusy={downloadMutation.isPending} className="text-black" />
+            Download
+          </Button>
+        </div>
       </div>
       <Separator className="my-4" />
       {mmcifLoaded && (

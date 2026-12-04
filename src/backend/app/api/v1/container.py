@@ -9,7 +9,6 @@ from dotenv import load_dotenv, find_dotenv
 from db.database import Database, SessionManager
 from db.repositories import advanced_settings_repository
 from db.repositories.calculation_config_repository import CalculationConfigRepository
-from db.repositories.calculation_repository import CalculationRepository
 from db.repositories.calculation_set_repository import CalculationSetRepository
 from db.repositories.user_repository import UserRepository
 from db.repositories.moleculeset_stats_repository import MoleculeSetStatsRepository
@@ -46,7 +45,6 @@ class Container(containers.DeclarativeContainer):
 
     # repositories
     set_repository = providers.Factory(CalculationSetRepository)
-    calculation_repository = providers.Factory(CalculationRepository, set_repository=set_repository)
     config_repository = providers.Factory(
         CalculationConfigRepository, set_repository=set_repository
     )
@@ -64,7 +62,6 @@ class Container(containers.DeclarativeContainer):
         CalculationStorageService,
         logger=logger_service,
         set_repository=set_repository,
-        calculation_repository=calculation_repository,
         config_repository=config_repository,
         stats_repository=stats_repository,
         advanced_settings_repository=advanced_settings_repository,

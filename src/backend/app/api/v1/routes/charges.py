@@ -394,6 +394,13 @@ async def calculate_charges(
     computation_id = data.computation_id or str(uuid.uuid4())
     calculation_set = storage_service.get_calculation_set(computation_id)
 
+    if calculation_set is not None and (
+        None if calculation_set.user_id is None else str(calculation_set.user_id)
+    ) != user_id:
+        # A stored computation is calculated again by its owner only, as calculating it
+        # replaces what it stores; a guest computation is any guest's.
+        raise NotFoundError(detail="Computation not found.")
+
     if not data.file_hashes and calculation_set is None:
         # if no file hashes were provided and computation has not been set up
         raise BadRequestError(
@@ -816,9 +823,9 @@ async def _calculate_charges(
     """Runs the charge calculation and waits for results."""
 
     try:
-        to_calculate, cached = storage_service.filter_existing_calculations(
-            settings, file_hashes, configs
-        )
+        # Every calculation is run. Charges calculated before are not reused: what was
+        # stored for a file does not have to hold for another upload of the same content.
+        to_calculate = {config: list(file_hashes) for config in configs}
         calculations = await chargefw2.calculate_charges(
             computation_id,
             settings,
@@ -826,16 +833,10 @@ async def _calculate_charges(
             user_id,
         )
 
-        for result in calculations:
-            if result.config in cached:
-                result.calculations.extend(cached[result.config])
-
-        calculations.extend(
-            [
-                CalculationResultDto(config=config, calculations=results)
-                for config, results in cached.items()
-            ]
-        )
+        if not any(result.calculations for result in calculations):
+            # E.g. the files are no longer stored. Nothing is saved, so the computation
+            # keeps what it had.
+            raise RuntimeError("No charges were calculated.")
 
         await _save_calculation_results(
             computation_id,

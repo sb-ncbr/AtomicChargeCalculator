@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from unittest.mock import Mock
 
@@ -47,20 +48,44 @@ def test_download_has_everything_when_the_methods_are_not_known():
     unknown.get_calculation_set.assert_called_once_with(COMPUTATION)
 
 
-@pytest.mark.asyncio
-async def test_download_removes_its_archive_after_sending(tmp_path):
-    archive = tmp_path / "download.zip"
-    archive.write_text("x")
+async def send_download(scope_headers=()):
+    """Sends a download of a real archive through ASGI; returns what was sent and the archive."""
+    import tempfile
+
+    archive = tempfile.TemporaryFile()
+    archive.write(b"zip content")
+    archive.seek(0)
     request = Mock()
     request.state.user = None
     io = Mock()
-    io.zip_results.return_value = str(archive)
+    io.zip_results.return_value = archive
 
     response = await download_charges(
         request, COMPUTATION, io=io, calculations=storage_with(None, EQEQ)
     )
-
     assert io.zip_results.call_args.args[1] == [("eqeq", None)]
-    assert archive.exists()
-    await response.background()
-    assert not archive.exists()
+
+    sent = []
+
+    async def receive():
+        # the client stays connected
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "GET", "headers": list(scope_headers), "asgi": {"spec_version": "2.0"}}
+    await response(scope, receive, send)
+    return sent, archive
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [(), ((b"range", b"bytes=999999-"),)], ids=["plain", "range"])
+async def test_download_sends_its_archive_and_closes_it(headers):
+    """The archive has no name, so closing it removes it; a range request gets all of it."""
+    sent, archive = await send_download(headers)
+
+    assert sent[0]["status"] == 200
+    assert dict(sent[0]["headers"])[b"content-length"] == b"11"
+    assert b"".join(m.get("body", b"") for m in sent[1:]) == b"zip content"
+    assert archive.closed

@@ -9,9 +9,8 @@ import pathlib
 
 from typing import Annotated, Literal
 from fastapi import Depends, Path, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRouter
-from starlette.background import BackgroundTask
 from dependency_injector.wiring import inject, Provide
 
 from api.v1.constants import ALLOWED_FILE_TYPES
@@ -182,7 +181,7 @@ async def download_charges(
     computation_id: Annotated[str, Path(description="UUID of the computation.")],
     io: IOService = Depends(Provide[Container.io_service]),
     calculations: CalculationStorageService = Depends(Provide[Container.storage_service]),
-) -> FileResponse:
+) -> StreamingResponse:
     """Returns a zip file with all charges for the provided computation."""
 
     user_id = str(request.state.user.id) if request.state.user is not None else None
@@ -192,14 +191,19 @@ async def download_charges(
         if not io.path_exists(charges_path):
             raise FileNotFoundError()
 
-        archive_path = io.zip_results(
+        archive = io.zip_results(
             charges_path, _stored_configs(computation_id, user_id, calculations)
         )
+        size = os.fstat(archive.fileno()).st_size
 
-        return FileResponse(
-            path=archive_path,
-            media_type="application/zip",
-            background=BackgroundTask(os.remove, archive_path),
+        def chunks():
+            # The archive is closed, and with that gone, also when sending stops early.
+            with archive:
+                while chunk := archive.read(1024 * 1024):
+                    yield chunk
+
+        return StreamingResponse(
+            chunks(), media_type="application/zip", headers={"Content-Length": str(size)}
         )
     except FileNotFoundError as e:
         raise NotFoundError(detail=f"Computation '{computation_id}' not found.") from e

@@ -683,6 +683,7 @@ def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_
         # an input whose own name looks like the files of EQeq
         f"{H}_x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
         "lig.fw2.cif",
+        ".dot.fw2.cif",
         # what earlier downloads left
         "archive/txt/lig-eqeqc-None.pdb.txt",
         "archive.zip",
@@ -691,14 +692,14 @@ def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_
     before = sorted(str(p.relative_to(charges)) for p in charges.rglob("*"))
 
     def packed(configs):
-        path = service.zip_results(str(charges), configs)
-        with zipfile.ZipFile(path) as archive:
-            names = sorted(archive.namelist())
-        Path(path).unlink()
-        return names
+        with service.zip_results(str(charges), configs) as file:
+            with zipfile.ZipFile(file) as archive:
+                assert all(archive.read(n) in (b"", b"x") for n in archive.namelist())
+                return sorted(archive.namelist())
 
     assert packed([("eqeq", None)]) == [
         "cif/",
+        "cif/.dot.fw2.cif",
         "cif/lig.fw2.cif",
         "mol2/",
         "mol2/lig-eqeq-None.pdb.mol2",
@@ -708,6 +709,7 @@ def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_
     ]
     assert packed([("eqeq", None), ("qeq", "QEq_00_original")]) == [
         "cif/",
+        "cif/.dot.fw2.cif",
         "cif/lig.fw2.cif",
         "mol2/",
         "mol2/lig-eqeq-None.pdb.mol2",
@@ -721,6 +723,7 @@ def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_
     # Without known methods everything is packed.
     assert packed(None) == [
         "cif/",
+        "cif/.dot.fw2.cif",
         "cif/lig.fw2.cif",
         "mol2/",
         "mol2/lig-eqeq-None.pdb.mol2",
@@ -732,8 +735,10 @@ def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_
         "txt/lig-qeq-QEq_00_original.pdb.txt",
         "txt/x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
     ]
-    # Nothing in the folder is removed or changed, and each archive was its own file.
+    # Nothing in the folder is removed, changed or added: the archive is not a file there.
+    after = {str(p.relative_to(charges)): p.read_text() for p in charges.rglob("*") if p.is_file()}
     assert sorted(str(p.relative_to(charges)) for p in charges.rglob("*")) == before
+    assert set(after.values()) == {"x"}
 
 
 def test_zip_results_gives_each_download_its_own_archive(tmp_path, logger_mock):
@@ -742,8 +747,7 @@ def test_zip_results_gives_each_download_its_own_archive(tmp_path, logger_mock):
     service = IOService(IOLocal(), logger_mock)
     (tmp_path / "lig.fw2.cif").write_text("x")
 
-    first = service.zip_results(str(tmp_path))
-    second = service.zip_results(str(tmp_path))
-
-    assert first != second
-    assert Path(first).exists() and Path(second).exists()
+    with service.zip_results(str(tmp_path)) as first, service.zip_results(str(tmp_path)) as second:
+        assert first.fileno() != second.fileno()
+        assert first.read() == second.read() != b""
+    assert [p.name for p in tmp_path.iterdir()] == ["lig.fw2.cif"]

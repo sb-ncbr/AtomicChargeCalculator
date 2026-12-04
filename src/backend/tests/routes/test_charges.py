@@ -167,7 +167,6 @@ async def test_unknown_parameters_are_rejected_before_calculating():
 
     assert error.value.status_code == 400
     assert "'SQEqp_x' are not available" in error.value.detail
-    io.remove_results.assert_not_called()
     io.prepare_inputs.assert_not_called()
 
 
@@ -195,7 +194,6 @@ def failing_services():
     io = Mock()
     io.get_file_size.return_value = 1
     io.max_file_size = 100
-    io.is_calculating.return_value = False
     return service, io
 
 
@@ -418,7 +416,6 @@ async def test_files_of_a_rejected_request_do_not_become_inputs(rejection):
         )
 
     assert error.value.status_code == (413 if rejection == "too_large" else 400)
-    io.remove_results.assert_not_called()
     io.prepare_inputs.assert_not_called()
 
 
@@ -443,7 +440,6 @@ async def test_calculations_of_a_guest_belong_to_the_address_nginx_saw():
     io = Mock()
     io.get_file_size.return_value = 1
     io.max_file_size = 100
-    io.is_calculating.return_value = False
     io.store_configs = AsyncMock()
 
     await calculate_charges(
@@ -511,7 +507,6 @@ async def test_a_stored_computation_is_calculated_again_by_its_owner_only(user_i
         )
 
     assert error.value.detail == ("past the check" if allowed else "Computation not found.")
-    io.remove_results.assert_not_called()
     io.prepare_inputs.assert_not_called()
 
 
@@ -558,52 +553,12 @@ def repeated_calculation(io):
 
 
 @pytest.mark.asyncio
-async def test_a_calculation_removes_the_results_of_the_one_before_it():
-    from unittest.mock import Mock
-
-    from models.calculation import CalculationState
-
-    io = Mock()
-    io.is_calculating.return_value = False
-
-    await repeated_calculation(io)
-
-    steps = [call[0] for call in io.mock_calls]
-    assert steps.count("remove_results") == 1
-    # Removed before anything of the new calculation is written, its state included.
-    assert steps.index("remove_results") < steps.index("change_computation_state")
-    # After everything that can fail, so that the computation is not left without a state.
-    assert steps.index("prepare_inputs") < steps.index("remove_results")
-    assert io.remove_results.call_args.args == (None, "comp")
-    assert io.change_computation_state.call_args.args[2] is CalculationState.COMPLETED
-
-
-@pytest.mark.asyncio
-async def test_a_computation_being_calculated_is_not_calculated_again():
-    from unittest.mock import Mock
-
-    from api.v1.exceptions import BadRequestError
-
-    io = Mock()
-    io.is_calculating.return_value = True
-
-    with pytest.raises(BadRequestError) as error:
-        await repeated_calculation(io)
-
-    assert error.value.status_code == 409
-    assert "is being calculated" in error.value.detail
-    io.remove_results.assert_not_called()
-    io.change_computation_state.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_a_computation_whose_input_is_gone_keeps_its_results():
     from unittest.mock import Mock
 
     from api.v1.exceptions import BadRequestError
 
     io = Mock()
-    io.is_calculating.return_value = False
     # The request names no files; the stored input of the computation is checked next.
     io.ensure_file_hashes_exist.side_effect = [
         None,
@@ -615,5 +570,4 @@ async def test_a_computation_whose_input_is_gone_keeps_its_results():
 
     assert error.value.detail == "File 'hash1' not found."
     assert io.ensure_file_hashes_exist.call_args.args == (["hash1"], None)
-    io.remove_results.assert_not_called()
     io.change_computation_state.assert_not_called()

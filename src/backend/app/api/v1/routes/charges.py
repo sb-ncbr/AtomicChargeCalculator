@@ -493,21 +493,9 @@ async def calculate_charges(
                 CalculationConfigDto(method=method_name, parameters=parameters_name)
             ]
 
-        if io_service.is_calculating(user_id, computation_id):
-            # Its files are being written; a second calculation would remove them.
-            raise BadRequestError(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="The computation is being calculated. Wait until it finishes.",
-            )
-
         # Only now: files of a request that is rejected, for its size or because no method
         # suits them, do not become inputs of the computation.
         io_service.prepare_inputs(user_id, computation_id, data.file_hashes)
-
-        # A calculation replaces the one before it, so the results and the download are of
-        # the last calculation only. Right before the new state is written, so that the
-        # computation is never left without one.
-        io_service.remove_results(user_id, computation_id)
 
         io_service.change_computation_state(
             user_id, computation_id, CalculationState.CALCULATING

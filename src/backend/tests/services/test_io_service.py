@@ -696,27 +696,89 @@ def test_inputs_are_recorded_once(io_service, io_mock):
     io_mock.touch.assert_not_called()
 
 
-def test_a_computation_is_calculating_while_its_marker_exists(io_service, io_mock):
-    io_service.workdir = Path("/work")
-    io_mock.path_exists.return_value = True
+def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_mock):
+    """A computation calculated again also has the files of its earlier calculations."""
+    import zipfile
 
-    assert io_service.is_calculating(None, "comp")
-    io_mock.path_exists.assert_called_once_with("/work/guest/computations/comp/charges/.calculating")
+    from integrations.io.io import IOLocal
+
+    service = IOService(IOLocal(), logger_mock)
+    charges = tmp_path / "charges"
+    (charges / "archive" / "txt").mkdir(parents=True)
+    H = "a" * 64
+    for name in [
+        ".completed",
+        f"{H}_lig-eqeq-None.pdb.txt",
+        f"{H}_lig-eqeq-None.pdb.mol2",
+        f"{H}_lig-qeq-QEq_00_original.pdb.txt",
+        f"{H}_lig-qeq-QEq_00_original.pdb.pqr",
+        f"{H}_lig-eqeqc-None.pdb.txt",
+        # an input whose own name looks like the files of EQeq
+        f"{H}_x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+        "lig.fw2.cif",
+        # what the engine is writing
+        ".lig.pdb.x.annotated.cif",
+        # what earlier downloads left
+        "archive/txt/lig-eqeqc-None.pdb.txt",
+        "archive.zip",
+    ]:
+        (charges / name).write_text("x")
+    before = sorted(str(p.relative_to(charges)) for p in charges.rglob("*"))
+
+    def packed(configs):
+        with service.zip_results(str(charges), configs) as file:
+            with zipfile.ZipFile(file) as archive:
+                assert all(archive.read(n) in (b"", b"x") for n in archive.namelist())
+                return sorted(archive.namelist())
+
+    assert packed([("eqeq", None)]) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+    ]
+    assert packed([("eqeq", None), ("qeq", "QEq_00_original")]) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "pqr/lig-qeq-QEq_00_original.pdb.pqr",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+        "txt/lig-qeq-QEq_00_original.pdb.txt",
+        "txt/x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+    ]
+    # Without known methods everything is packed.
+    assert packed(None) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "pqr/lig-qeq-QEq_00_original.pdb.pqr",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+        "txt/lig-eqeqc-None.pdb.txt",
+        "txt/lig-qeq-QEq_00_original.pdb.txt",
+        "txt/x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+    ]
+    # Nothing in the folder is removed, changed or added: the archive is not a file there.
+    after = {str(p.relative_to(charges)): p.read_text() for p in charges.rglob("*") if p.is_file()}
+    assert sorted(str(p.relative_to(charges)) for p in charges.rglob("*")) == before
+    assert set(after.values()) == {"x"}
 
 
-def test_removing_results_removes_the_charges_of_the_computation_only(io_service, io_mock):
-    io_service.workdir = Path("/work")
-    io_mock.path_exists.return_value = True
+def test_zip_results_gives_each_download_its_own_archive(tmp_path, logger_mock):
+    from integrations.io.io import IOLocal
 
-    io_service.remove_results("user1", "comp")
+    service = IOService(IOLocal(), logger_mock)
+    (tmp_path / "lig.fw2.cif").write_text("x")
 
-    io_mock.rmdir.assert_called_once_with("/work/user/user1/computations/comp/charges")
-
-
-def test_removing_results_of_a_computation_without_any_does_nothing(io_service, io_mock):
-    io_service.workdir = Path("/work")
-    io_mock.path_exists.return_value = False
-
-    io_service.remove_results(None, "comp")
-
-    io_mock.rmdir.assert_not_called()
+    with service.zip_results(str(tmp_path)) as first, service.zip_results(str(tmp_path)) as second:
+        assert first.fileno() != second.fileno()
+        assert first.read() == second.read() != b""
+    assert [p.name for p in tmp_path.iterdir()] == ["lig.fw2.cif"]

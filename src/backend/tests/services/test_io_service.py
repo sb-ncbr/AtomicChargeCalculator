@@ -661,3 +661,89 @@ class TestIOService:
 
         assert isinstance(io_service.max_file_size, int)
         assert isinstance(io_service.max_upload_size, int)
+
+
+def test_zip_results_packs_the_files_of_the_given_methods_only(tmp_path, logger_mock):
+    """A computation calculated again also has the files of its earlier calculations."""
+    import zipfile
+
+    from integrations.io.io import IOLocal
+
+    service = IOService(IOLocal(), logger_mock)
+    charges = tmp_path / "charges"
+    (charges / "archive" / "txt").mkdir(parents=True)
+    H = "a" * 64
+    for name in [
+        ".completed",
+        f"{H}_lig-eqeq-None.pdb.txt",
+        f"{H}_lig-eqeq-None.pdb.mol2",
+        f"{H}_lig-qeq-QEq_00_original.pdb.txt",
+        f"{H}_lig-qeq-QEq_00_original.pdb.pqr",
+        f"{H}_lig-eqeqc-None.pdb.txt",
+        # an input whose own name looks like the files of EQeq
+        f"{H}_x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+        "lig.fw2.cif",
+        # what earlier downloads left
+        "archive/txt/lig-eqeqc-None.pdb.txt",
+        "archive.zip",
+    ]:
+        (charges / name).write_text("x")
+    before = sorted(str(p.relative_to(charges)) for p in charges.rglob("*"))
+
+    def packed(configs):
+        path = service.zip_results(str(charges), configs)
+        with zipfile.ZipFile(path) as archive:
+            names = sorted(archive.namelist())
+        Path(path).unlink()
+        return names
+
+    assert packed([("eqeq", None)]) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+    ]
+    assert packed([("eqeq", None), ("qeq", "QEq_00_original")]) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "pqr/lig-qeq-QEq_00_original.pdb.pqr",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+        "txt/lig-qeq-QEq_00_original.pdb.txt",
+        "txt/x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+    ]
+    # Without known methods everything is packed.
+    assert packed(None) == [
+        "cif/",
+        "cif/lig.fw2.cif",
+        "mol2/",
+        "mol2/lig-eqeq-None.pdb.mol2",
+        "pqr/",
+        "pqr/lig-qeq-QEq_00_original.pdb.pqr",
+        "txt/",
+        "txt/lig-eqeq-None.pdb.txt",
+        "txt/lig-eqeqc-None.pdb.txt",
+        "txt/lig-qeq-QEq_00_original.pdb.txt",
+        "txt/x-eqeq-None.v2-qeq-QEq_00_original.pdb.txt",
+    ]
+    # Nothing in the folder is removed or changed, and each archive was its own file.
+    assert sorted(str(p.relative_to(charges)) for p in charges.rglob("*")) == before
+
+
+def test_zip_results_gives_each_download_its_own_archive(tmp_path, logger_mock):
+    from integrations.io.io import IOLocal
+
+    service = IOService(IOLocal(), logger_mock)
+    (tmp_path / "lig.fw2.cif").write_text("x")
+
+    first = service.zip_results(str(tmp_path))
+    second = service.zip_results(str(tmp_path))
+
+    assert first != second
+    assert Path(first).exists() and Path(second).exists()

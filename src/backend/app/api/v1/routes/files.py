@@ -1,6 +1,8 @@
 """File manipulation routes."""
 
 import asyncio
+import os
+import uuid
 import traceback
 
 import pathlib
@@ -9,6 +11,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, Path, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRouter
+from starlette.background import BackgroundTask
 from dependency_injector.wiring import inject, Provide
 
 from api.v1.constants import ALLOWED_FILE_TYPES
@@ -126,6 +129,29 @@ async def upload(
         ) from e
 
 
+def _stored_configs(
+    computation_id: str, user_id: str | None, calculations: CalculationStorageService
+) -> list[tuple[str, str | None]] | None:
+    """Methods and parameters of the computation's last calculation, as its results show.
+
+    None when they are not known for the files of this user, whose download then has
+    everything in the folder.
+    """
+
+    try:
+        uuid.UUID(computation_id)
+    except ValueError:
+        return None
+
+    calculation_set = calculations.get_calculation_set(computation_id)
+    if calculation_set is None or user_id != (
+        None if calculation_set.user_id is None else str(calculation_set.user_id)
+    ):
+        return None
+
+    return [(config.method, config.parameters) for config in calculation_set.configs] or None
+
+
 @files_router.get(
     "/download/computation/{computation_id}",
     responses={
@@ -155,6 +181,7 @@ async def download_charges(
     request: Request,
     computation_id: Annotated[str, Path(description="UUID of the computation.")],
     io: IOService = Depends(Provide[Container.io_service]),
+    calculations: CalculationStorageService = Depends(Provide[Container.storage_service]),
 ) -> FileResponse:
     """Returns a zip file with all charges for the provided computation."""
 
@@ -165,9 +192,15 @@ async def download_charges(
         if not io.path_exists(charges_path):
             raise FileNotFoundError()
 
-        archive_path = io.zip_charges(charges_path)
+        archive_path = io.zip_results(
+            charges_path, _stored_configs(computation_id, user_id, calculations)
+        )
 
-        return FileResponse(path=archive_path, media_type="application/zip")
+        return FileResponse(
+            path=archive_path,
+            media_type="application/zip",
+            background=BackgroundTask(os.remove, archive_path),
+        )
     except FileNotFoundError as e:
         raise NotFoundError(detail=f"Computation '{computation_id}' not found.") from e
     except Exception as e:

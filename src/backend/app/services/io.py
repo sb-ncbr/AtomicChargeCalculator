@@ -3,8 +3,10 @@
 import datetime
 import json
 import os
+import tempfile
 from pathlib import Path
 import traceback
+import zipfile
 from typing import Tuple
 
 from dotenv import load_dotenv
@@ -138,6 +140,68 @@ class IOService:
         except Exception as e:
             self.logger.error(
                 f"Error creating archive from {directory}: {traceback.format_exc()}"
+            )
+            raise e
+
+    def zip_results(
+        self, directory: str, configs: list[tuple[str, str | None]] | None = None
+    ) -> str:
+        """Packs the charges of a computation into a new archive, and returns its path.
+
+        Each calculation writes files named after its methods and nothing removes them, so
+        the folder of a computation calculated again also has the files of its earlier
+        calculations. The archive is the caller's to remove: each download has its own.
+
+        Args:
+            configs: Methods and parameters whose files are packed; all files if None.
+        """
+
+        self.logger.info(f"Packing charges from {directory}.")
+
+        try:
+            # as ChargeFW2 names the files:
+            # <input name>-<method>-<parameters>.<input format>.<format>
+            ends = (
+                None
+                if configs is None
+                else [f"-{method}-{parameters}" for method, parameters in configs]
+            )
+            formats = ["cif", "pqr", "txt", "mol2"]
+            packed: dict[str, list[tuple[str, str]]] = {name: [] for name in formats}
+
+            for file in sorted(self.io.listdir(directory)):
+                extension = file.rsplit(".", 1)[-1]
+                if file.startswith(".") or extension not in formats:
+                    continue
+                name = file
+                if extension != "cif":
+                    parts = file.rsplit(".", 2)
+                    if (
+                        ends is not None
+                        and len(parts) == 3
+                        and not any(parts[0].endswith(end) for end in ends)
+                    ):
+                        continue
+                    name = self.parse_filename(file)[-1]  # without the hash
+                packed[extension].append((str(Path(directory) / file), name))
+
+            handle, archive_path = tempfile.mkstemp(
+                dir=directory, prefix=".download-", suffix=".zip"
+            )
+            os.close(handle)
+            try:
+                with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for extension in formats:
+                        archive.writestr(f"{extension}/", "")
+                        for path, name in packed[extension]:
+                            archive.write(path, f"{extension}/{name}")
+            except Exception:
+                os.remove(archive_path)
+                raise
+            return archive_path
+        except Exception as e:
+            self.logger.error(
+                f"Error packing charges from {directory}: {traceback.format_exc()}"
             )
             raise e
 

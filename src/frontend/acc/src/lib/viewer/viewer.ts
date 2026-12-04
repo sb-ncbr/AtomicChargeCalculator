@@ -96,6 +96,7 @@ export default class MolstarPartialCharges {
     );
 
     await this.setInitialRepresentationState(targetWebApp);
+    this.viewType = "default";
 
     if (format === "mmcif") {
       this.sanityCheck();
@@ -263,6 +264,8 @@ export default class MolstarPartialCharges {
   };
 
   private readonly defaultProps: Map<string, Representation3D> = new Map();
+  // The view chosen for the whole structure; a fresh structure has the default one.
+  private viewType: Type["name"] = "default";
 
   private readonly ballAndStickTypeProps: {
     type: Type;
@@ -312,6 +315,14 @@ export default class MolstarPartialCharges {
       ...ElementSymbolColorThemeProvider.defaultValues,
     },
   };
+  // Carbons too by element, not by chain.
+  private readonly elementColorProps: Color = {
+    name: ElementSymbolColorThemeProvider.name,
+    params: {
+      ...ElementSymbolColorThemeProvider.defaultValues,
+      carbonColor: { name: "element-symbol", params: {} },
+    },
+  };
   private readonly plddtColorProps: Color = {
     name: PLDDTConfidenceColorThemeProvider.name,
     params: {
@@ -353,6 +364,7 @@ export default class MolstarPartialCharges {
   }
 
   private async updateType(name: Type["name"]) {
+    this.viewType = name;
     await this.plugin.dataTransaction(async () => {
       for (const structure of this.plugin.managers.structure.hierarchy.current
         .structures) {
@@ -423,9 +435,13 @@ export default class MolstarPartialCharges {
             } else if (name === this.plddtColorProps.name) {
               colorTheme = this.plddtColorProps;
             } else if (name === "default") {
-              colorTheme = this.defaultProps.get(
-                representation.cell.transform.ref
-              )?.colorTheme;
+              // Balls and sticks show atoms, so each is coloured by its element,
+              // in the polymer as well.
+              colorTheme =
+                this.viewType === this.ballAndStickTypeProps.type.name
+                  ? this.elementColorProps
+                  : this.defaultProps.get(representation.cell.transform.ref)
+                      ?.colorTheme;
             } else {
               throw new Error("Invalid color theme");
             }
@@ -484,7 +500,9 @@ export default class MolstarPartialCharges {
     let props =
       color === SbNcbrPartialChargesColorThemeProvider.name
         ? this.partialChargesColorProps
-        : this.elementSymbolColorProps;
+        : this.viewType === this.ballAndStickTypeProps.type.name
+          ? this.elementColorProps
+          : this.elementSymbolColorProps;
     props = merge({}, props, { params: { ...params, chargeType: "atom" } });
     await this.plugin.state.updateBehavior(
       StructureFocusRepresentation,

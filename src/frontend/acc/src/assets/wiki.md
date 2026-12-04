@@ -55,7 +55,7 @@ All the methods and parameters have direct links to the original publications. T
 
 # Results
 
-The final page features the visualisation of the charges and the possibility to download the calculated charges. At the top, it states which method and parameters were used (useful when the automatic selection was used).
+The final page features the visualisation of the charges and the possibility to download the calculated charges. At the top, it states which method and parameters were used (useful when the automatic selection was used). Below them is the total charge of the shown structure: the sum of its charges in the selected charge set.
 
 The **Add Charges** button opens the computation settings with the calculations of the current results listed. Add other methods or parameters there and press **Compute**: everything listed is calculated again, and the new results replace the current ones, also in the download.
 

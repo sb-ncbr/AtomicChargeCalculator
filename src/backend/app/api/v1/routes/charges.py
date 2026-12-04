@@ -823,9 +823,9 @@ async def _calculate_charges(
     """Runs the charge calculation and waits for results."""
 
     try:
-        to_calculate, cached = storage_service.filter_existing_calculations(
-            settings, file_hashes, configs
-        )
+        # Every calculation is run. Charges calculated before are not reused: what was
+        # stored for a file does not have to hold for another upload of the same content.
+        to_calculate = {config: list(file_hashes) for config in configs}
         calculations = await chargefw2.calculate_charges(
             computation_id,
             settings,
@@ -833,16 +833,10 @@ async def _calculate_charges(
             user_id,
         )
 
-        for result in calculations:
-            if result.config in cached:
-                result.calculations.extend(cached[result.config])
-
-        calculations.extend(
-            [
-                CalculationResultDto(config=config, calculations=results)
-                for config, results in cached.items()
-            ]
-        )
+        if not any(result.calculations for result in calculations):
+            # E.g. the files are no longer stored. Nothing is saved, so the computation
+            # keeps what it had.
+            raise RuntimeError("No charges were calculated.")
 
         await _save_calculation_results(
             computation_id,

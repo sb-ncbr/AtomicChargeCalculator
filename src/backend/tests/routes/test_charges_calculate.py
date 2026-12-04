@@ -1,11 +1,18 @@
 import uuid
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from api.v1.exceptions import BadRequestError, NotFoundError
-from api.v1.routes.charges import calculate_charges
+from api.v1.routes.charges import _calculate_charges, calculate_charges
 from api.v1.schemas.charges import CalculateChargesRequest
 from db.schemas.calculation import CalculationSet
+from models.calculation import (
+    CalculationConfigDto,
+    CalculationDto,
+    CalculationResultDto,
+    CalculationState,
+)
+from models.setup import AdvancedSettingsDto
 
 OWNER = str(uuid.uuid4())
 COMPUTATION = str(uuid.uuid4())
@@ -75,3 +82,69 @@ async def test_calculate_accepts_own_computation(user_id):
         await call_calculate(user_id, user_id, io)
 
     assert str(error.value.__cause__) == "past the owner check"
+
+
+@pytest.mark.asyncio
+async def test_every_file_is_calculated_with_every_config():
+    """Charges calculated before are not reused: each calculation runs all of it."""
+
+    configs = [
+        CalculationConfigDto(method="eem", parameters="EEM_00_NEEMP_ccd2016_npa"),
+        CalculationConfigDto(method="eqeq", parameters=None),
+    ]
+    files = ["a" * 64, "b" * 64]
+
+    storage = Mock(spec=["store_calculation_results"])
+    chargefw2 = Mock()
+    chargefw2.calculate_charges = AsyncMock(
+        return_value=[
+            CalculationResultDto(
+                config=config,
+                calculations=[
+                    CalculationDto(file=f"{h[0]}.sdf", file_hash=h, charges={}, config=config)
+                    for h in files
+                ],
+            )
+            for config in configs
+        ]
+    )
+    chargefw2.save_charges = AsyncMock()
+    io = Mock()
+
+    await _calculate_charges(
+        COMPUTATION, files, AdvancedSettingsDto(), configs, OWNER, chargefw2, storage, Mock(), io
+    )
+
+    assert chargefw2.calculate_charges.call_args[0][2] == {config: files for config in configs}
+    storage.store_calculation_results.assert_called_once()
+    io.change_computation_state.assert_called_once_with(
+        OWNER, COMPUTATION, CalculationState.COMPLETED
+    )
+
+
+@pytest.mark.asyncio
+async def test_calculation_without_charges_fails_and_saves_nothing():
+    """A calculation that gives no charges, e.g. as its files are gone, fails; what the
+    computation stored before is kept."""
+
+    config = CalculationConfigDto(method="eqeq", parameters=None)
+
+    storage = Mock(spec=["store_calculation_results"])
+    chargefw2 = Mock()
+    chargefw2.calculate_charges = AsyncMock(
+        return_value=[CalculationResultDto(config=config, calculations=[])]
+    )
+    chargefw2.save_charges = AsyncMock()
+    mmcif = Mock()
+    io = Mock()
+
+    await _calculate_charges(
+        COMPUTATION, ["a" * 64], AdvancedSettingsDto(), [config], OWNER, chargefw2, storage, mmcif, io
+    )
+
+    storage.store_calculation_results.assert_not_called()
+    chargefw2.save_charges.assert_not_called()
+    mmcif.write_to_mmcif.assert_not_called()
+    io.change_computation_state.assert_called_once_with(
+        OWNER, COMPUTATION, CalculationState.FAILED, "No charges were calculated."
+    )

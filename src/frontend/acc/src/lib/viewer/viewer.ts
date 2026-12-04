@@ -1,6 +1,7 @@
 // The following code is modified from the original molstar-partial-charges library,
 // available here: https://github.com/MergunFrimen/molstar-partial-charges/blob/master/src/viewer.ts
 
+import { CHARGE_DECIMALS, totalCharge } from "@acc/lib/utils";
 import merge from "lodash.merge";
 import { PLDDTConfidenceColorThemeProvider } from "molstar/lib/commonjs/extensions/model-archive/quality-assessment/color/plddt";
 import { SbNcbrPartialCharges } from "molstar/lib/commonjs/extensions/sb-ncbr/partial-charges/behavior";
@@ -143,7 +144,19 @@ export default class MolstarPartialCharges {
           ?.maxAbsoluteAtomChargeAll;
       if (maxCharge === undefined)
         throw new Error("No max charge found for all charge sets.");
-      return maxCharge;
+      // The charge of a residue is a sum, which floating point gives as, for example,
+      // 0.6378000000000001; the charges have four decimals.
+      return Number(maxCharge.toFixed(CHARGE_DECIMALS));
+    },
+    /** Sum of the charges of the shown structure in the selected charge set. */
+    getTotalCharge: () => {
+      const model = this.getModel();
+      if (!model) throw new Error("No model loaded.");
+      const data = SbNcbrPartialChargesPropertyProvider.get(model).value;
+      const typeId = SbNcbrPartialChargesPropertyProvider.props(model).typeId;
+      const charges = data?.typeIdToAtomIdToCharge.get(typeId);
+      if (!charges) throw new Error("No charges found.");
+      return totalCharge([...charges.values()]);
     },
   };
 

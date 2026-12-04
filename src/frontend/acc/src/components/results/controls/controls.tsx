@@ -36,6 +36,7 @@ export const Controls = ({
   const [mmcifLoaded, setMmcifLoaded] = useState<boolean>(false);
 
   const [names, setNames] = useState({ method: "", params: "" });
+  const [total, setTotal] = useState<number>();
 
   const { data: availableMethods, isPending: isMethodsPending } =
     useAvailableMethodsQuery();
@@ -93,6 +94,12 @@ export const Controls = ({
       }
       return { method, params };
     });
+    // Of the shown structure in the selected charge set; both get here.
+    try {
+      setTotal(name ? molstar.charges.getTotalCharge() : undefined);
+    } catch {
+      setTotal(undefined);
+    }
   }, [context.get.currentTypeId, context.get.methodNames]);
 
   return (
@@ -114,6 +121,12 @@ export const Controls = ({
                 ?.fullName || names.params}
             </span>
           </div>
+          {total !== undefined && (
+            <div className="flex gap-2">
+              <h3 className="font-bold">Total charge:</h3>
+              <span>{total > 0 ? `+${total}` : total}</span>
+            </div>
+          )}
         </div>
         <div className="mt-2 sm:mt-0 flex gap-2">
           {!computationId.startsWith("examples/") && (

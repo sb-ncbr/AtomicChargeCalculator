@@ -320,7 +320,7 @@ class TestCalculationStorageService:
         )
         advanced_settings_repository_mock.get.assert_called_once()
         config_repository_mock.get.assert_called_once_with(session, "method1", "params1")
-        assert set_repository_mock.store.call_count == 2
+        set_repository_mock.store.assert_called_once()
         assert calculation_repository_mock.store.call_count == 1
 
         calc_arg = calculation_repository_mock.store.call_args[0][1]
@@ -365,8 +365,102 @@ class TestCalculationStorageService:
         set_repository_mock.get.assert_called_once_with(
             session, "d55a7af3-d1ee-4884-bce0-805efd5e1e64"
         )
-        set_repository_mock.store.assert_called_once_with(session, sample_calculation_set)
+        set_repository_mock.store.assert_not_called()
         assert calculation_repository_mock.store.call_count == 1
+
+        # The same calculation again keeps the one config and the one link of its file.
+        assert sample_calculation_set.configs == [sample_calculation_config_entity]
+        assert [
+            (a.molecule_set_id, a.file_name)
+            for a in sample_calculation_set.molecule_set_stats_associations
+        ] == [("hash123", "file1.mol")]
+        stats_repository_mock.get.assert_not_called()
+
+    def test_store_calculation_results_replaces_previous_calculation(
+        self,
+        service,
+        set_repository_mock,
+        calculation_repository_mock,
+        advanced_settings_repository_mock,
+        config_repository_mock,
+        stats_repository_mock,
+        sample_advanced_settings,
+        sample_advanced_settings_entity,
+        sample_calculation_set,
+    ):
+        """A repeated calculation with other configs and files replaces the previous one."""
+
+        other_config = CalculationConfigDto(method="method2", parameters=None)
+        other_config_entity = CalculationConfig(method="method2", parameters=None)
+
+        set_repository_mock.get.return_value = sample_calculation_set
+        advanced_settings_repository_mock.get.return_value = sample_advanced_settings_entity
+        config_repository_mock.get.return_value = other_config_entity
+        stats_repository_mock.get.return_value = MoleculeSetStatsModel(
+            file_hash="hash456", total_molecules=1, total_atoms=10, atom_type_counts=[]
+        )
+        calculation_repository_mock.get.return_value = None
+
+        service.store_calculation_results(
+            "d55a7af3-d1ee-4884-bce0-805efd5e1e64",
+            sample_advanced_settings,
+            [
+                CalculationResultDto(
+                    config=other_config,
+                    calculations=[
+                        CalculationDto(
+                            file="file2.mol",
+                            file_hash="hash456",
+                            charges={},
+                            config=other_config,
+                        )
+                    ],
+                )
+            ],
+            "user123",
+        )
+
+        assert sample_calculation_set.configs == [other_config_entity]
+        assert [
+            (a.molecule_set_id, a.file_name)
+            for a in sample_calculation_set.molecule_set_stats_associations
+        ] == [("hash456", "file2.mol")]
+
+    def test_store_calculation_results_same_config_twice(
+        self,
+        service,
+        set_repository_mock,
+        calculation_repository_mock,
+        advanced_settings_repository_mock,
+        config_repository_mock,
+        stats_repository_mock,
+        sample_advanced_settings,
+        sample_advanced_settings_entity,
+        sample_calculation_result,
+    ):
+        """A config given twice is one config of the computation, and is looked up once."""
+
+        set_repository_mock.get.return_value = None
+        advanced_settings_repository_mock.get.return_value = sample_advanced_settings_entity
+        config_repository_mock.get.return_value = None
+        stats_repository_mock.get.return_value = MoleculeSetStatsModel(
+            file_hash="hash123", total_molecules=10, total_atoms=100, atom_type_counts=[]
+        )
+        calculation_repository_mock.get.return_value = None
+
+        service.store_calculation_results(
+            "d55a7af3-d1ee-4884-bce0-805efd5e1e64",
+            sample_advanced_settings,
+            [sample_calculation_result, sample_calculation_result],
+            "user123",
+        )
+
+        calculation_set = set_repository_mock.store.call_args[0][1]
+        assert len(calculation_set.configs) == 1
+        assert len(calculation_set.molecule_set_stats_associations) == 1
+        config_repository_mock.get.assert_called_once()
+        stored = [call[0][1] for call in calculation_repository_mock.store.call_args_list]
+        assert all(c.config is calculation_set.configs[0] for c in stored)
 
     def test_setup_calculation(
         self,

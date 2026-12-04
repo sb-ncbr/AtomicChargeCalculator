@@ -160,24 +160,28 @@ class CalculationStorageService:
                 )
 
                 calculations = []
-                added_stats = set()
+                configs: list[CalculationConfig] = []
+                files: dict[str, str] = {}
 
                 for result in results:
-                    config_entity = self._get_or_create_config(
-                        session, result.config, calculation_set
-                    )
+                    config_entity = self._get_or_create_config(session, result.config, configs)
 
-                    new_calculations, files = self._process_calculations(
+                    new_calculations, result_files = self._process_calculations(
                         session, result, config_entity, settings_entity
                     )
                     calculations.extend(new_calculations)
+                    files.update(result_files)
 
-                    self._add_molecule_stats(session, calculation_set, files, added_stats)
+                # The computation shows what its last calculation was set up with. A repeated
+                # calculation, e.g. after going back to the setup, replaces the previous one.
+                calculation_set.configs = configs
+                self._set_molecule_stats(session, calculation_set, files)
 
                 for calculation in calculations:
                     self.calculation_repository.store(session, calculation)
 
-                self.set_repository.store(session, calculation_set)
+                # Not stored again: a new set is stored already, and storing loads an existing
+                # set from the database again, which would drop the configs set above.
 
         except Exception as e:
             self.logger.error(
@@ -320,20 +324,23 @@ class CalculationStorageService:
         return calculation_set
 
     def _get_or_create_config(
-        self, session: Session, config: CalculationConfigDto, calculation_set: CalculationSet
+        self, session: Session, config: CalculationConfigDto, configs: list[CalculationConfig]
     ) -> CalculationConfig:
-        """Get existing config or create new."""
+        """Get the config from configs, or an existing one, or a new one; adds it to configs."""
 
-        existing_config = self.config_repository.get(session, config.method, config.parameters)
+        for config_entity in configs:
+            if (
+                config_entity.method == config.method
+                and config_entity.parameters == config.parameters
+            ):
+                return config_entity
 
-        if existing_config is None:
+        config_entity = self.config_repository.get(session, config.method, config.parameters)
+
+        if config_entity is None:
             config_entity = CalculationConfig(method=config.method, parameters=config.parameters)
-        else:
-            config_entity = existing_config
 
-        if config_entity not in calculation_set.configs:
-            calculation_set.configs.append(config_entity)
-
+        configs.append(config_entity)
         return config_entity
 
     def _process_calculations(
@@ -376,26 +383,37 @@ class CalculationStorageService:
 
         return new_calculations, files
 
-    def _add_molecule_stats(
+    def _set_molecule_stats(
         self,
         session: Session,
         calculation_set: CalculationSet,
         files: dict[str, str],
-        added_stats: set[str],
     ) -> None:
-        file_hashes = set(files.keys())
-        new_file_hashes = file_hashes - added_stats
+        """Links the calculation set to the stats of exactly these files (file_hash -> file).
 
-        for file_hash in new_file_hashes:
+        A file linked already keeps its link, as one file can be linked once only.
+        """
+
+        associations = calculation_set.molecule_set_stats_associations
+
+        for association in list(associations):
+            if association.molecule_set_id in files:
+                association.file_name = files[association.molecule_set_id]
+            else:
+                associations.remove(association)
+
+        linked = {association.molecule_set_id for association in associations}
+
+        for file_hash, file_name in files.items():
+            if file_hash in linked:
+                continue
+
             stats = self.stats_repository.get(session, file_hash)
 
             if stats is None:
                 # This should never happen
                 continue
 
-            association = CalculationSetStats(
-                molecule_set_id=stats.file_hash,
-                file_name=files.get(stats.file_hash),
+            associations.append(
+                CalculationSetStats(molecule_set_id=stats.file_hash, file_name=file_name)
             )
-            calculation_set.molecule_set_stats_associations.append(association)
-            added_stats.add(stats.file_hash)

@@ -382,6 +382,26 @@ class IOService:
 
         self.io.touch(str(Path(charges_path) / state.value), note)
 
+    def is_calculating(self, user_id: str | None, computation_id: str) -> bool:
+        """Whether a calculation of the computation is running."""
+
+        marker = (
+            Path(self.get_charges_path(computation_id, user_id))
+            / CalculationState.CALCULATING.value
+        )
+        return self.io.path_exists(str(marker))
+
+    def remove_results(self, user_id: str | None, computation_id: str) -> None:
+        """Removes what the computation's last calculation wrote, with its state.
+
+        Each calculation writes its own files, named after its methods and files, so the
+        results and the download would otherwise keep those of calculations before it.
+        """
+
+        charges_path = self.get_charges_path(computation_id, user_id)
+        if self.io.path_exists(charges_path):
+            self.io.rmdir(charges_path)
+
     def fail_interrupted_computations(self) -> int:
         """Marks the computations that are still calculating as failed; returns their count.
 

@@ -694,3 +694,29 @@ def test_inputs_are_recorded_once(io_service, io_mock):
     io_mock.read.return_value = f"{a}\n{b}\n"
     io_service.prepare_inputs(None, "comp", [a, b])
     io_mock.touch.assert_not_called()
+
+
+def test_a_computation_is_calculating_while_its_marker_exists(io_service, io_mock):
+    io_service.workdir = Path("/work")
+    io_mock.path_exists.return_value = True
+
+    assert io_service.is_calculating(None, "comp")
+    io_mock.path_exists.assert_called_once_with("/work/guest/computations/comp/charges/.calculating")
+
+
+def test_removing_results_removes_the_charges_of_the_computation_only(io_service, io_mock):
+    io_service.workdir = Path("/work")
+    io_mock.path_exists.return_value = True
+
+    io_service.remove_results("user1", "comp")
+
+    io_mock.rmdir.assert_called_once_with("/work/user/user1/computations/comp/charges")
+
+
+def test_removing_results_of_a_computation_without_any_does_nothing(io_service, io_mock):
+    io_service.workdir = Path("/work")
+    io_mock.path_exists.return_value = False
+
+    io_service.remove_results(None, "comp")
+
+    io_mock.rmdir.assert_not_called()

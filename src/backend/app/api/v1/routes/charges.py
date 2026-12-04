@@ -404,6 +404,13 @@ async def calculate_charges(
     computation_id = data.computation_id or str(uuid.uuid4())
     calculation_set = storage_service.get_calculation_set(computation_id)
 
+    if calculation_set is not None and (
+        None if calculation_set.user_id is None else str(calculation_set.user_id)
+    ) != user_id:
+        # A stored computation is calculated again by its owner only, as calculating it
+        # replaces what it stores; a guest computation is any guest's.
+        raise NotFoundError(detail="Computation not found.")
+
     if not data.file_hashes and calculation_set is None:
         # if no file hashes were provided and computation has not been set up
         raise BadRequestError(
@@ -442,6 +449,9 @@ async def calculate_charges(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No file hashes provided.",
             )
+
+        # The inputs of a stored computation too: an upload may have been removed since.
+        io_service.ensure_file_hashes_exist(file_hashes, user_id)
 
         # Duplicates are calculated once. The order of the request decides which file keeps
         # a molecule name that another file has too; a set's order differs between processes.
@@ -483,9 +493,21 @@ async def calculate_charges(
                 CalculationConfigDto(method=method_name, parameters=parameters_name)
             ]
 
+        if io_service.is_calculating(user_id, computation_id):
+            # Its files are being written; a second calculation would remove them.
+            raise BadRequestError(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The computation is being calculated. Wait until it finishes.",
+            )
+
         # Only now: files of a request that is rejected, for its size or because no method
         # suits them, do not become inputs of the computation.
         io_service.prepare_inputs(user_id, computation_id, data.file_hashes)
+
+        # A calculation replaces the one before it, so the results and the download are of
+        # the last calculation only. Right before the new state is written, so that the
+        # computation is never left without one.
+        io_service.remove_results(user_id, computation_id)
 
         io_service.change_computation_state(
             user_id, computation_id, CalculationState.CALCULATING

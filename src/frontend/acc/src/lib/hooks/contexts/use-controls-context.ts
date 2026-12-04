@@ -80,6 +80,11 @@ export const useControlsContext = (
         return;
     }
 
+    // Structure colouring depends on the view: elements for balls and sticks.
+    if (type !== "surface" && context.coloringType === "structure") {
+      await molstar.color.default();
+    }
+
     context.setViewType(type);
   };
 

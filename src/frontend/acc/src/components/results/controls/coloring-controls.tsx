@@ -67,7 +67,7 @@ export const MolstarColoringControls = ({
       <div className="w-full col-span-1 sm:w-1/2">
         {context.get.coloringType === "charges" && (
           <>
-            <h3 className="mb-2 w-fit">Max Value</h3>
+            <h3 className="font-bold mb-2 w-fit">Max Value</h3>
             <div className="flex gap-4">
               <Input
                 value={context.get.maxValue}
